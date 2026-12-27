@@ -1,2 +1,8 @@
 # Supabase CLI project configuration.
 # Project-specific identifiers and secrets are configured locally and are not committed.
+
+# This endpoint authenticates Telegram Web App initData itself.
+# Supabase Auth JWT verification must be disabled at the gateway for this
+# public endpoint; the function performs Telegram HMAC validation internally.
+[functions.telegram-auth]
+verify_jwt = false
