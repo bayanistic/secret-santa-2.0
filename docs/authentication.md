@@ -1,46 +1,46 @@
-# Authentication contract
+# Контракт авторизации
 
-This document defines the first backend authentication slice. It does not create database policies or deploy functions.
+Документ описывает первый этап серверной авторизации. Он не создаёт политики доступа к базе данных и не развёртывает Edge Functions.
 
-## Trust boundaries
+## Границы доверия
 
-- The Mini App sends the exact raw `Telegram.WebApp.initData` string. It must not send `initDataUnsafe` as proof of identity.
-- `telegram-auth` validates the Telegram Web App HMAC signature and freshness before using the Telegram user ID.
-- After validation, the function finds or creates the corresponding `public.users` row and issues the application's own JWT.
-- Subsequent Edge Functions validate this JWT independently. A decoded JWT without a valid RS256 signature is never trusted.
-- Database access from Edge Functions uses the server-side Supabase service-role credential. It is never returned to, or bundled into, the Mini App.
-- The service role bypasses RLS. Every server operation must therefore perform explicit user, membership, and role authorization checks.
+- Mini App отправляет исходную строку `Telegram.WebApp.initData`. Нельзя использовать `initDataUnsafe` как доказательство личности.
+- Функция `telegram-auth` проверяет HMAC-подпись Telegram Web App и актуальность данных до использования Telegram ID.
+- После успешной проверки функция находит или создаёт соответствующую запись в `public.users` и выпускает собственный JWT приложения.
+- Остальные Edge Functions самостоятельно проверяют этот JWT. Нельзя доверять просто декодированному токену без корректной подписи RS256.
+- Edge Functions обращаются к базе данных с помощью серверного ключа Supabase service role. Он никогда не возвращается в Mini App и не включается в клиентскую сборку.
+- Ключ service role обходит RLS. Поэтому каждая серверная операция обязана самостоятельно проверять пользователя, его членство в комнате и роль.
 
-## JWT profile
+## Параметры JWT
 
-| Claim | Required value |
+| Claim | Обязательное значение |
 |---|---|
 | `alg` | `RS256` |
 | `iss` | `secret-santa-api` |
 | `aud` | `secret-santa` |
-| `sub` | UUID from `public.users.id` |
-| `iat` | Issued-at Unix timestamp |
-| `exp` | Expiration, 24 hours after issue |
-| `jti` | Cryptographically random unique token ID |
-| `telegram_id` | Verified Telegram numeric user ID |
+| `sub` | UUID из `public.users.id` |
+| `iat` | Время выпуска в формате Unix timestamp |
+| `exp` | Срок истечения — через 24 часа после выпуска |
+| `jti` | Уникальный криптографически случайный ID токена |
+| `telegram_id` | Проверенный числовой Telegram ID пользователя |
 
-The private RSA key is used only by the authentication service to sign tokens. Other functions need only the public key to verify them. The accepted algorithm is pinned to RS256; the verifier must reject algorithm substitution, invalid signatures, wrong issuer/audience, expired tokens, malformed subjects, and missing required claims.
+Закрытый RSA-ключ используется только сервисом авторизации для подписи токенов. Остальным функциям для проверки подписи нужен только открытый ключ. Допустимый алгоритм жёстко ограничен RS256. Проверяющая сторона должна отклонять подмену алгоритма, неверную подпись, неправильные issuer/audience, истёкшие токены, некорректный subject и отсутствие обязательных claims.
 
-The 24-hour lifetime is the initial policy. A revocation/session-version mechanism is not implemented by this contract and must not be implied by the presence of `jti` alone.
+Срок действия 24 часа — начальная политика. Механизм отзыва токенов или управления версиями сессий этим контрактом пока не реализован. Само наличие `jti` не означает, что отзыв уже работает.
 
-## Telegram initData validation
+## Проверка Telegram initData
 
-1. Reject missing, malformed, or oversized input.
-2. Parse the query string and require `hash`, `auth_date`, and `user`.
-3. Build Telegram's data-check string from all fields except `hash`, sorted by key and joined with newline characters.
-4. Derive the Web App secret using HMAC-SHA-256 with key `WebAppData` and message equal to the bot token; calculate the expected HMAC over the data-check string.
-5. Compare the expected hash to the supplied hash using a constant-time comparison.
-6. Reject stale `auth_date` values older than 10 minutes and timestamps more than 30 seconds in the future.
-7. Only after successful verification, parse and validate the Telegram user object.
+1. Отклонить отсутствующие, некорректные или слишком большие входные данные.
+2. Разобрать query string и потребовать наличие полей `hash`, `auth_date` и `user`.
+3. Сформировать строку проверки Telegram из всех полей, кроме `hash`: отсортировать по ключу и соединить значения символами новой строки.
+4. Получить секрет Web App с помощью HMAC-SHA-256: ключ — `WebAppData`, сообщение — токен бота. Затем вычислить ожидаемый HMAC для строки проверки.
+5. Сравнить ожидаемый хеш с полученным значением методом сравнения с постоянным временем выполнения.
+6. Отклонить устаревший `auth_date` старше 10 минут, а также временные метки более чем на 30 секунд в будущем.
+7. Только после успешной проверки подписи разобрать и проверить объект пользователя Telegram.
 
-Never log the raw initData, bot token, computed HMAC, JWT, or private key.
+Никогда не записывать в логи исходный initData, токен бота, вычисленный HMAC, JWT или закрытый ключ.
 
-## Initial Edge Function layout
+## Начальная структура Edge Functions
 
 ```text
 supabase/
@@ -55,11 +55,11 @@ supabase/
       index.ts
 ```
 
-Shared modules are internal implementation details, not independently deployed endpoints. Additional business functions will reuse the JWT verification helper.
+Общие модули — внутренние компоненты, а не самостоятельно развёртываемые HTTP endpoints. Остальные бизнес-функции будут повторно использовать общий модуль проверки JWT.
 
-## Environment secrets
+## Секреты и переменные окружения
 
-Required server-side values:
+Необходимые серверные значения:
 
 - `TELEGRAM_BOT_TOKEN`
 - `JWT_PRIVATE_KEY_B64`
@@ -67,35 +67,51 @@ Required server-side values:
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY`
 
-`JWT_PRIVATE_KEY_B64` and `JWT_PUBLIC_KEY_B64` contain base64-encoded PEM material. Read them only through the Edge Function environment. Do not put their values in Git, logs, browser configuration, or client responses.
+`JWT_PRIVATE_KEY_B64` и `JWT_PUBLIC_KEY_B64` содержат PEM-ключи, закодированные в Base64. Читать их можно только из окружения Edge Functions. Запрещено помещать значения ключей в Git, логи, конфигурацию браузера или ответы клиенту.
 
-The Mini App's allowed origin must be configured explicitly before enabling browser CORS. Do not use wildcard origins with credentialed requests.
+До настройки CORS необходимо явно определить разрешённый origin Mini App. Не использовать wildcard-origin вместе с запросами, передающими credentials.
 
-## telegram-auth HTTP contract
+## HTTP-контракт telegram-auth
 
-- Method: `POST`
-- Content type: `application/json`
-- Request body: `{ "initData": "<raw Telegram.WebApp.initData>" }`
-- Success: `200` with `{ "access_token": "...", "token_type": "Bearer", "expires_in": 86400, "user": { "id": "<UUID>", "telegram_id": 123, "first_name": "...", "last_name": null, "username": null } }`
-- Invalid/missing Telegram data: `401` with a generic error.
-- Invalid request shape: `400`.
-- Unsupported method: `405`.
-- Unexpected server failure: generic `500`; internal details are logged only in sanitized form.
+- Метод: `POST`.
+- Content-Type: `application/json`.
+- Тело запроса: `{ "initData": "<исходная строка Telegram.WebApp.initData>" }`.
+- Успешный ответ: HTTP `200` с объектом вида:
 
-Do not return the bot token, service-role key, signing key, raw initData, or internal stack traces.
+```json
+{
+  "access_token": "...",
+  "token_type": "Bearer",
+  "expires_in": 86400,
+  "user": {
+    "id": "<UUID>",
+    "telegram_id": 123,
+    "first_name": "...",
+    "last_name": null,
+    "username": null
+  }
+}
+```
 
-## User upsert rules
+- Некорректные или отсутствующие данные Telegram: HTTP `401` с общей формулировкой ошибки.
+- Некорректная структура запроса: HTTP `400`.
+- Неподдерживаемый HTTP-метод: HTTP `405`.
+- Неожиданная серверная ошибка: общий HTTP `500`; внутренние сведения записываются только в очищенные от секретов логи.
 
-- The verified Telegram numeric ID is the stable external identity.
-- Look up `public.users` by `telegram_id`.
-- Create the row if absent; otherwise update Telegram profile fields and `updated_at`.
-- The database-generated UUID becomes JWT `sub`.
-- Never accept a client-supplied user UUID or Telegram ID as the authenticated identity.
+Нельзя возвращать клиенту токен бота, service-role key, ключ подписи, исходный initData или внутренний stack trace.
 
-## Operational safeguards
+## Правила создания и обновления пользователя
 
-- Apply request-size limits and rate limiting to the public authentication endpoint.
-- Return generic authentication failures so callers cannot distinguish signature, age, or user parsing failures.
-- Use HTTPS only.
-- Add structured logs with request correlation IDs, but never include credentials or personal initData payloads.
-- Keep the signing private key confined to the Edge Function environment.
+- Проверенный числовой Telegram ID — стабильный внешний идентификатор пользователя.
+- Искать запись в `public.users` по `telegram_id`.
+- Если запись отсутствует — создать её; если существует — обновить поля профиля Telegram и `updated_at`.
+- UUID, сгенерированный базой данных, становится значением JWT claim `sub`.
+- Нельзя принимать UUID пользователя или Telegram ID, присланные клиентом, в качестве подтверждённой личности.
+
+## Эксплуатационные меры безопасности
+
+- Установить ограничения размера запроса и rate limiting для публичной функции авторизации.
+- Возвращать общие ошибки авторизации, чтобы вызывающая сторона не могла определить, что именно не прошло проверку: подпись, срок действия или разбор данных пользователя.
+- Использовать только HTTPS.
+- Вести структурированные логи с идентификаторами запросов, не включая в них credentials и персональные данные initData.
+- Хранить закрытый ключ подписи исключительно в серверном окружении Edge Functions.
