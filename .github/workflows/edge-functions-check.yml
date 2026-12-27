@@ -30,5 +30,8 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Type-check shared authorization helper
+        run: deno check supabase/functions/_shared/require-auth.ts
+
       - name: Type-check Telegram authentication function
         run: deno check supabase/functions/telegram-auth/index.ts
