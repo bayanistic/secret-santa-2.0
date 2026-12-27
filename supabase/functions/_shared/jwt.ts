@@ -149,7 +149,7 @@ function getPublicKey(): Promise<CryptoKey> {
 
     return await crypto.subtle.importKey(
       "spki",
-      der,
+      toArrayBuffer(der),
       { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
       false,
       ["verify"],
