@@ -40,6 +40,12 @@ export class JwtError extends Error {
 let privateKeyPromise: Promise<CryptoKey> | undefined;
 let publicKeyPromise: Promise<CryptoKey> | undefined;
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
 function decodeBase64(value: string): Uint8Array {
   const normalized = value.replace(/\s+/g, "");
   const binary = atob(normalized);
@@ -124,7 +130,7 @@ function getPrivateKey(): Promise<CryptoKey> {
 
     return await crypto.subtle.importKey(
       "pkcs8",
-      der,
+      toArrayBuffer(der),
       { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
       false,
       ["sign"],
@@ -221,7 +227,7 @@ export async function verifyAccessToken(token: string): Promise<AccessTokenClaim
     signatureIsValid = await crypto.subtle.verify(
       "RSASSA-PKCS1-v1_5",
       await getPublicKey(),
-      signature,
+      toArrayBuffer(signature),
       new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
     );
   } catch {
