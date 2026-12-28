@@ -116,6 +116,10 @@ export default function App({
   const [participants, setParticipants] = useState<RoomParticipant[]>([]);
   const [participantsLoading, setParticipantsLoading] = useState(false);
   const [participantsError, setParticipantsError] = useState("");
+  const [settingsName, setSettingsName] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
+  const [settingsMessage, setSettingsMessage] = useState("");
 
   useEffect(() => {
     if (!telegramInitData) {
@@ -238,6 +242,9 @@ export default function App({
     if (auth.status !== "authenticated") return;
 
     setSelectedRoom(room);
+    setSettingsName(room.name);
+    setSettingsError("");
+    setSettingsMessage("");
     setParticipants([]);
     setParticipantsError("");
     setParticipantsLoading(true);
@@ -260,6 +267,65 @@ export default function App({
       );
     } finally {
       setParticipantsLoading(false);
+    }
+  }
+
+  async function handleSaveSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (auth.status !== "authenticated" || !selectedRoom || savingSettings) return;
+
+    setSavingSettings(true);
+    setSettingsError("");
+    setSettingsMessage("");
+    try {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({
+          room_id: selectedRoom.id,
+          name: settingsName.trim(),
+          registration_open: selectedRoom.registration_open,
+          exclusions_enabled: selectedRoom.exclusions_enabled,
+        }),
+      });
+      const payload = await readResponse<{ room: Room }>(response);
+      const updatedRoom = { ...selectedRoom, ...payload.room };
+      setSelectedRoom(updatedRoom);
+      setRooms((current) => current.map((room) => room.id === updatedRoom.id ? { ...room, ...payload.room } : room));
+      setSettingsMessage("Настройки сохранены.");
+    } catch (error) {
+      setSettingsError(error instanceof Error ? error.message : "Не удалось сохранить настройки.");
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function updateRoomSwitch(field: "registration_open" | "exclusions_enabled", value: boolean) {
+    if (auth.status !== "authenticated" || !selectedRoom || savingSettings) return;
+    setSavingSettings(true);
+    setSettingsError("");
+    setSettingsMessage("");
+    try {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({ room_id: selectedRoom.id, [field]: value }),
+      });
+      const payload = await readResponse<{ room: Room }>(response);
+      const updatedRoom = { ...selectedRoom, ...payload.room };
+      setSelectedRoom(updatedRoom);
+      setRooms((current) => current.map((room) => room.id === updatedRoom.id ? { ...room, ...payload.room } : room));
+      setSettingsMessage("Настройка обновлена.");
+    } catch (error) {
+      setSettingsError(error instanceof Error ? error.message : "Не удалось изменить настройку.");
+    } finally {
+      setSavingSettings(false);
     }
   }
 
@@ -403,6 +469,40 @@ export default function App({
                   <p><span className="font-semibold">Регистрация:</span> {selectedRoom.registration_open ? "Открыта" : "Закрыта"}</p>
                   <p><span className="font-semibold">Исключения:</span> {selectedRoom.exclusions_enabled ? "Включены" : "Выключены"}</p>
                 </div>
+
+                {selectedRoom.member.role === "organizer" && selectedRoom.status === "waiting" && (
+                  <div className="mt-6 border-t border-forest/15 pt-5">
+                    <h3 className="text-lg font-bold">Управление игрой</h3>
+                    <form onSubmit={handleSaveSettings} className="mt-3 space-y-3">
+                      <label className="block text-sm font-semibold" htmlFor="settings-room-name">Название игры</label>
+                      <input
+                        id="settings-room-name"
+                        value={settingsName}
+                        onChange={(event) => setSettingsName(event.target.value)}
+                        minLength={3}
+                        maxLength={50}
+                        required
+                        className="w-full rounded-xl border border-forest/20 bg-white px-4 py-3 text-base text-ink outline-none focus:border-cranberry focus:ring-2 focus:ring-cranberry/20"
+                      />
+                      <button type="submit" disabled={savingSettings || settingsName.trim().length < 3 || settingsName.trim() === selectedRoom.name} className="w-full rounded-xl bg-cranberry px-4 py-3 font-bold text-white disabled:opacity-50">
+                        {savingSettings ? "Сохраняем…" : "Сохранить название"}
+                      </button>
+                    </form>
+                    <div className="mt-4 space-y-3">
+                      <label className="flex items-center justify-between gap-3 rounded-xl bg-white/60 p-3 text-sm font-semibold">
+                        <span>Регистрация участников</span>
+                        <input type="checkbox" checked={selectedRoom.registration_open} disabled={savingSettings} onChange={(event) => void updateRoomSwitch("registration_open", event.target.checked)} className="h-5 w-5 accent-[#B8324A]" />
+                      </label>
+                      <label className="flex items-center justify-between gap-3 rounded-xl bg-white/60 p-3 text-sm font-semibold">
+                        <span>Исключения участников</span>
+                        <input type="checkbox" checked={selectedRoom.exclusions_enabled} disabled={savingSettings} onChange={(event) => void updateRoomSwitch("exclusions_enabled", event.target.checked)} className="h-5 w-5 accent-[#B8324A]" />
+                      </label>
+                    </div>
+                    <p className="mt-2 text-xs leading-5 text-ink-muted">Настройки доступны только организатору до начала игры. Включение исключений разрешает настроить пары, которые не должны выпадать друг другу.</p>
+                    {settingsError && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{settingsError}</p>}
+                    {settingsMessage && <p className="mt-3 text-sm font-semibold text-forest" role="status">{settingsMessage}</p>}
+                  </div>
+                )}
 
                 <div className="mt-6 border-t border-forest/15 pt-5">
                   <div className="flex items-center justify-between">
