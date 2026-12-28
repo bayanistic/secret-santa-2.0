@@ -1,0 +1,157 @@
+/**
+ * Rooms API for the Telegram Mini App.
+ * All identity comes from the application's verified RS256 JWT.
+ * The service-role client is used only after requireAuth().
+ */
+
+import { requireAuth } from "../_shared/require-auth.ts";
+import { getSupabaseAdmin } from "../_shared/supabase-admin.ts";
+import { AppError, errorResponse } from "../_shared/errors.ts";
+import { jsonResponse, optionsResponse } from "../_shared/http.ts";
+
+const MAX_BODY_BYTES = 4 * 1024;
+const ROOM_SELECT =
+  "room_id, display_name, role, status, joined_at, rooms!inner(id, name, join_code, status, owner_user_id, registration_open, exclusions_enabled, created_at, updated_at)";
+
+async function readBodyLimited(request: Request): Promise<string> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new AppError(413, "PAYLOAD_TOO_LARGE", "Размер запроса слишком большой.");
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function parseCreateBody(value: unknown): { name: string; displayName: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new AppError(400, "INVALID_REQUEST", "Переданы некорректные данные.");
+  }
+
+  const body = value as Record<string, unknown>;
+  if (
+    typeof body.name !== "string" ||
+    typeof body.display_name !== "string" ||
+    Object.keys(body).some((key) => key !== "name" && key !== "display_name")
+  ) {
+    throw new AppError(
+      400,
+      "INVALID_REQUEST",
+      "Укажи название игры и имя, которое увидят участники.",
+    );
+  }
+
+  const name = body.name.trim();
+  const displayName = body.display_name.trim();
+
+  if (name.length < 3 || name.length > 50) {
+    throw new AppError(400, "INVALID_ROOM_NAME", "Название игры должно содержать от 3 до 50 символов.");
+  }
+  if (displayName.length < 1 || displayName.length > 40) {
+    throw new AppError(400, "INVALID_DISPLAY_NAME", "Имя должно содержать от 1 до 40 символов.");
+  }
+
+  return { name, displayName };
+}
+
+Deno.serve(async (request: Request): Promise<Response> => {
+  if (request.method === "OPTIONS") return optionsResponse(request);
+
+  try {
+    const claims = await requireAuth(request);
+    const supabase = getSupabaseAdmin();
+
+    if (request.method === "GET") {
+      const { data, error } = await supabase
+        .from("room_members")
+        .select(ROOM_SELECT)
+        .eq("user_id", claims.sub)
+        .eq("status", "active")
+        .order("joined_at", { ascending: false })
+        .limit(100);
+
+      if (error) {
+        console.error("rooms: list query failed", { code: error.code });
+        throw new AppError(500, "ROOMS_READ_FAILED", "Не удалось загрузить список игр.");
+      }
+
+      const rooms = (data ?? []).map((row: Record<string, any>) => ({
+        ...row.rooms,
+        member: {
+          display_name: row.display_name,
+          role: row.role,
+          status: row.status,
+          joined_at: row.joined_at,
+        },
+      }));
+
+      return jsonResponse({ rooms }, 200, {}, request);
+    }
+
+    if (request.method === "POST") {
+      const contentType = request.headers.get("content-type") ?? "";
+      if (!contentType.toLowerCase().includes("application/json")) {
+        throw new AppError(400, "INVALID_CONTENT_TYPE", "Ожидается JSON.");
+      }
+
+      const declaredLength = Number(request.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+        throw new AppError(413, "PAYLOAD_TOO_LARGE", "Размер запроса слишком большой.");
+      }
+
+      let body: unknown;
+      try {
+        body = JSON.parse(await readBodyLimited(request));
+      } catch (error) {
+        if (error instanceof AppError) throw error;
+        throw new AppError(400, "INVALID_JSON", "Не удалось прочитать данные запроса.");
+      }
+
+      const { name, displayName } = parseCreateBody(body);
+      const { data, error } = await supabase.rpc("create_room_with_organizer", {
+        p_owner_user_id: claims.sub,
+        p_room_name: name,
+        p_display_name: displayName,
+      });
+
+      if (error || !data) {
+        const code = error?.code;
+        const message = error?.message ?? "";
+        console.error("rooms: create RPC failed", { code });
+
+        if (message.includes("invalid_room_name")) {
+          throw new AppError(400, "INVALID_ROOM_NAME", "Проверь название игры.");
+        }
+        if (message.includes("invalid_display_name")) {
+          throw new AppError(400, "INVALID_DISPLAY_NAME", "Проверь отображаемое имя.");
+        }
+        if (message.includes("owner_user_not_found") || code === "23503") {
+          throw new AppError(404, "USER_NOT_FOUND", "Профиль пользователя не найден.");
+        }
+        throw new AppError(500, "ROOM_CREATE_FAILED", "Не удалось создать игру. Попробуй позже.");
+      }
+
+      return jsonResponse({ room: data }, 201, {}, request);
+    }
+
+    throw new AppError(405, "METHOD_NOT_ALLOWED", "Метод не поддерживается.");
+  } catch (error) {
+    return errorResponse(error, request);
+  }
+});
