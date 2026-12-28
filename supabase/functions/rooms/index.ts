@@ -78,6 +78,44 @@ Deno.serve(async (request: Request): Promise<Response> => {
     const supabase = getSupabaseAdmin();
 
     if (request.method === "GET") {
+      const roomId = new URL(request.url).searchParams.get("room_id");
+
+      if (roomId !== null) {
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(roomId)) {
+          throw new AppError(400, "INVALID_ROOM_ID", "Некорректный идентификатор игры.");
+        }
+
+        const { data: membership, error: membershipError } = await supabase
+          .from("room_members")
+          .select("id")
+          .eq("room_id", roomId)
+          .eq("user_id", claims.sub)
+          .eq("status", "active")
+          .maybeSingle();
+
+        if (membershipError) {
+          console.error("rooms: membership check failed", { code: membershipError.code });
+          throw new AppError(500, "ROOM_ACCESS_CHECK_FAILED", "Не удалось проверить доступ к игре.");
+        }
+        if (!membership) {
+          throw new AppError(404, "ROOM_NOT_FOUND", "Игра не найдена или у тебя нет доступа.");
+        }
+
+        const { data: participants, error: participantsError } = await supabase
+          .from("room_members")
+          .select("id, display_name, role, status, joined_at")
+          .eq("room_id", roomId)
+          .eq("status", "active")
+          .order("joined_at", { ascending: true });
+
+        if (participantsError) {
+          console.error("rooms: participants query failed", { code: participantsError.code });
+          throw new AppError(500, "PARTICIPANTS_READ_FAILED", "Не удалось загрузить участников игры.");
+        }
+
+        return jsonResponse({ participants: participants ?? [] }, 200, {}, request);
+      }
+
       const { data, error } = await supabase
         .from("room_members")
         .select(ROOM_SELECT)
