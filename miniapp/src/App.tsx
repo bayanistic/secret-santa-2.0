@@ -107,6 +107,11 @@ export default function App({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const [createdRoom, setCreatedRoom] = useState<Room | null>(null);
+  const [showJoinForm, setShowJoinForm] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
+  const [joinDisplayName, setJoinDisplayName] = useState("");
+  const [joining, setJoining] = useState(false);
+  const [joinError, setJoinError] = useState("");
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
   const [participants, setParticipants] = useState<RoomParticipant[]>([]);
   const [participantsLoading, setParticipantsLoading] = useState(false);
@@ -255,6 +260,45 @@ export default function App({
       );
     } finally {
       setParticipantsLoading(false);
+    }
+  }
+
+  async function handleJoinRoom(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (auth.status !== "authenticated" || joining) return;
+
+    setJoining(true);
+    setJoinError("");
+
+    try {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({
+          join_code: joinCode.trim(),
+          display_name: joinDisplayName.trim(),
+        }),
+      });
+      const payload = await readResponse<{ room: Room }>(response);
+      setRooms((current) => [
+        payload.room,
+        ...current.filter((room) => room.id !== payload.room.id),
+      ]);
+      setJoinCode("");
+      setJoinDisplayName("");
+      setShowJoinForm(false);
+      await openRoom(payload.room);
+    } catch (error) {
+      setJoinError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось присоединиться к игре. Попробуй ещё раз.",
+      );
+    } finally {
+      setJoining(false);
     }
   }
 
@@ -424,17 +468,87 @@ export default function App({
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowCreateForm((value) => !value);
-                setCreateError("");
-                setCreatedRoom(null);
-              }}
-              className="mb-5 w-full rounded-2xl bg-cranberry px-5 py-4 text-base font-bold text-white shadow-lg shadow-black/20 transition active:scale-[0.99]"
-            >
-              {showCreateForm ? "Закрыть форму" : "＋ Создать игру"}
-            </button>
+            <div className="mb-5 grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateForm((value) => !value);
+                  setShowJoinForm(false);
+                  setCreateError("");
+                  setCreatedRoom(null);
+                }}
+                className="rounded-2xl bg-cranberry px-3 py-4 text-sm font-bold text-white shadow-lg shadow-black/20 transition active:scale-[0.99]"
+              >
+                {showCreateForm ? "Закрыть" : "＋ Создать игру"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowJoinForm((value) => !value);
+                  setShowCreateForm(false);
+                  setJoinError("");
+                }}
+                className="rounded-2xl border border-gold-light bg-gold px-3 py-4 text-sm font-bold text-ink shadow-lg shadow-black/10 transition active:scale-[0.99]"
+              >
+                {showJoinForm ? "Закрыть" : "↗ Вступить по коду"}
+              </button>
+            </div>
+
+            {showJoinForm && (
+              <form
+                onSubmit={handleJoinRoom}
+                className="mb-6 rounded-2xl border border-gold-light bg-gold p-5 text-ink shadow-lg shadow-black/10"
+              >
+                <h2 className="text-lg font-bold">Вступить в игру</h2>
+                <p className="mt-1 text-sm text-ink-muted">
+                  Введи шестизначный код, который прислал организатор.
+                </p>
+                <label className="mt-4 block text-sm font-semibold" htmlFor="join-code">
+                  Код приглашения
+                </label>
+                <input
+                  id="join-code"
+                  value={joinCode}
+                  onChange={(event) => setJoinCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  minLength={6}
+                  maxLength={6}
+                  required
+                  placeholder="Например, 123456"
+                  className="mt-2 w-full rounded-xl border border-forest/20 bg-white px-4 py-3 text-center text-2xl font-bold tracking-[0.3em] text-ink outline-none focus:border-cranberry focus:ring-2 focus:ring-cranberry/20"
+                />
+                <label className="mt-4 block text-sm font-semibold" htmlFor="join-display-name">
+                  Твоё имя в этой игре
+                </label>
+                <input
+                  id="join-display-name"
+                  value={joinDisplayName}
+                  onChange={(event) => setJoinDisplayName(event.target.value)}
+                  minLength={1}
+                  maxLength={40}
+                  required
+                  placeholder="Например, Саша"
+                  className="mt-2 w-full rounded-xl border border-forest/20 bg-white px-4 py-3 text-base text-ink outline-none focus:border-cranberry focus:ring-2 focus:ring-cranberry/20"
+                />
+                <p className="mt-2 text-xs leading-5 text-ink-muted">
+                  Это имя увидят участники игры. Имя профиля Telegram не изменится.
+                </p>
+                {joinError && (
+                  <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+                    {joinError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={joining || joinCode.length !== 6 || !joinDisplayName.trim()}
+                  className="mt-5 w-full rounded-xl bg-cranberry px-4 py-3 font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {joining ? "Присоединяемся…" : "Вступить в игру"}
+                </button>
+              </form>
+            )}
 
             {showCreateForm && (
               <form
