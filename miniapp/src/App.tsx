@@ -355,6 +355,11 @@ export default function App({
       const updatedRoom = { ...selectedRoom, ...payload.room };
       setSelectedRoom(updatedRoom);
       setRooms((current) => current.map((room) => room.id === updatedRoom.id ? { ...room, ...payload.room } : room));
+      if (field === "exclusions_enabled" && value) {
+        await refreshExclusions(selectedRoom.id, auth.accessToken);
+      } else if (field === "exclusions_enabled" && !value) {
+        setExclusions([]);
+      }
       setSettingsMessage("Настройка обновлена.");
     } catch (error) {
       setSettingsError(error instanceof Error ? error.message : "Не удалось изменить настройку.");
