@@ -38,3 +38,6 @@ jobs:
 
       - name: Type-check profile function
         run: deno check supabase/functions/profile/index.ts
+
+      - name: Type-check rooms function
+        run: deno check supabase/functions/rooms/index.ts

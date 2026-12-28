@@ -1,12 +1,12 @@
 # Supabase CLI project configuration.
-# Project-specific identifiers and secrets are configured locally and are not committed.
+# Project-specific identifiers and secrets are configured separately.
 
-# Public Telegram authentication endpoint. The function validates Telegram
-# Web App initData itself before issuing the application's custom JWT.
 [functions.telegram-auth]
 verify_jwt = false
 
-# The application uses its own RS256 JWT, not Supabase Auth sessions.
-# This function validates that token internally through requireAuth().
 [functions.profile]
+verify_jwt = false
+
+# The application validates its own RS256 JWT in requireAuth().
+[functions.rooms]
 verify_jwt = false
