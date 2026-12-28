@@ -16,7 +16,10 @@ export class AppError extends Error {
   }
 }
 
-export function errorResponse(error: unknown): Response {
+export function errorResponse(
+  error: unknown,
+  request?: Request,
+): Response {
   if (error instanceof AppError) {
     return jsonResponse(
       {
@@ -26,6 +29,8 @@ export function errorResponse(error: unknown): Response {
         },
       },
       error.status,
+      {},
+      request,
     );
   }
 
@@ -40,5 +45,7 @@ export function errorResponse(error: unknown): Response {
       },
     },
     500,
+    {},
+    request,
   );
 }
