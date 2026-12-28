@@ -4,10 +4,13 @@ export default {
   theme: {
     extend: {
       colors: {
-        midnight: "#101827",
-        snow: "#F7F8FA",
+        forest: "#173D32",
+        gold: "#D6AD55",
+        "gold-light": "#E8C77A",
         cranberry: "#B8324A",
-        pine: "#1E6B55"
+        cream: "#FFF8E9",
+        ink: "#24352D",
+        "ink-muted": "#43564A"
       }
     }
   },
