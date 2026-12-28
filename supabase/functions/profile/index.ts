@@ -12,7 +12,7 @@ import { jsonResponse, optionsResponse } from "../_shared/http.ts";
 
 Deno.serve(async (request: Request): Promise<Response> => {
   if (request.method === "OPTIONS") {
-    return optionsResponse();
+    return optionsResponse(request);
   }
 
   if (request.method !== "GET") {
@@ -22,6 +22,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
         "METHOD_NOT_ALLOWED",
         "Метод не поддерживается.",
       ),
+      request,
     );
   }
 
@@ -38,7 +39,6 @@ Deno.serve(async (request: Request): Promise<Response> => {
       .maybeSingle();
 
     if (error) {
-      // Не записываем в лог данные профиля или credentials.
       console.error("profile: database query failed", {
         code: error.code,
       });
@@ -57,22 +57,26 @@ Deno.serve(async (request: Request): Promise<Response> => {
       );
     }
 
-    return jsonResponse({
-      user: {
-        id: user.id,
-        telegram_id: user.telegram_id,
-        first_name: user.first_name,
-        last_name: user.last_name,
-        username: user.username,
-        created_at: user.created_at,
+    return jsonResponse(
+      {
+        user: {
+          id: user.id,
+          telegram_id: user.telegram_id,
+          first_name: user.first_name,
+          last_name: user.last_name,
+          username: user.username,
+          created_at: user.created_at,
+        },
       },
-    });
+      200,
+      {},
+      request,
+    );
   } catch (error) {
     if (error instanceof AppError) {
-      return errorResponse(error);
+      return errorResponse(error, request);
     }
 
-    // Не выводим объект ошибки: он может содержать внутренние детали.
     console.error("profile: unexpected server error");
     return errorResponse(
       new AppError(
@@ -80,6 +84,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
         "INTERNAL_SERVER_ERROR",
         "Внутренняя ошибка сервера.",
       ),
+      request,
     );
   }
 });
