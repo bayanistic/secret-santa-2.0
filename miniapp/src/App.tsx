@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
 const SUPABASE_URL = "https://kzhnbasfaooqvszpuphr.supabase.co";
 
@@ -11,10 +11,26 @@ type UserProfile = {
   created_at?: string;
 };
 
+type Room = {
+  id: string;
+  name: string;
+  join_code: string;
+  status: string;
+  registration_open: boolean;
+  exclusions_enabled: boolean;
+  created_at: string;
+  member: {
+    display_name: string;
+    role: "organizer" | "participant";
+    status: string;
+    joined_at?: string;
+  };
+};
+
 type AuthState =
   | { status: "loading" }
   | { status: "demo" }
-  | { status: "authenticated"; user: UserProfile }
+  | { status: "authenticated"; user: UserProfile; accessToken: string }
   | { status: "error"; message: string };
 
 type AppProps = {
@@ -42,11 +58,35 @@ async function readResponse<T>(response: Response): Promise<T> {
   return payload;
 }
 
+function statusLabel(status: string): string {
+  switch (status) {
+    case "waiting":
+      return "Ожидает участников";
+    case "started":
+      return "Игра началась";
+    case "finished":
+      return "Завершена";
+    case "cancelled":
+      return "Отменена";
+    default:
+      return "Статус неизвестен";
+  }
+}
+
 export default function App({
   telegramInitData,
   telegramSdkError = false,
 }: AppProps) {
   const [auth, setAuth] = useState<AuthState>({ status: "loading" });
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [roomsLoading, setRoomsLoading] = useState(false);
+  const [roomsError, setRoomsError] = useState("");
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [roomName, setRoomName] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [createdRoom, setCreatedRoom] = useState<Room | null>(null);
 
   useEffect(() => {
     if (!telegramInitData) {
@@ -75,9 +115,9 @@ export default function App({
           },
         );
 
-        const authPayload = await readResponse<{
-          access_token: string;
-        }>(authResponse);
+        const authPayload = await readResponse<{ access_token: string }>(
+          authResponse,
+        );
 
         if (!authPayload.access_token) {
           throw new Error("Сервер не вернул токен авторизации.");
@@ -102,7 +142,11 @@ export default function App({
         }
 
         if (active) {
-          setAuth({ status: "authenticated", user: profilePayload.user });
+          setAuth({
+            status: "authenticated",
+            user: profilePayload.user,
+            accessToken: authPayload.access_token,
+          });
         }
       } catch (error) {
         if (active) {
@@ -124,72 +168,247 @@ export default function App({
     };
   }, [telegramInitData, telegramSdkError]);
 
+  useEffect(() => {
+    if (auth.status !== "authenticated") return;
+
+    let active = true;
+
+    async function loadRooms() {
+      setRoomsLoading(true);
+      setRoomsError("");
+      try {
+        const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${auth.accessToken}`,
+          },
+        });
+        const payload = await readResponse<{ rooms: Room[] }>(response);
+        if (active) setRooms(payload.rooms ?? []);
+      } catch (error) {
+        if (active) {
+          setRoomsError(
+            error instanceof Error
+              ? error.message
+              : "Не удалось загрузить игры.",
+          );
+        }
+      } finally {
+        if (active) setRoomsLoading(false);
+      }
+    }
+
+    void loadRooms();
+    return () => {
+      active = false;
+    };
+  }, [auth]);
+
+  async function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (auth.status !== "authenticated" || creating) return;
+
+    setCreating(true);
+    setCreateError("");
+    setCreatedRoom(null);
+
+    try {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({
+          name: roomName.trim(),
+          display_name: displayName.trim(),
+        }),
+      });
+      const payload = await readResponse<{ room: Room }>(response);
+      setCreatedRoom(payload.room);
+      setRooms((current) => [payload.room, ...current]);
+      setRoomName("");
+      setDisplayName("");
+      setShowCreateForm(false);
+    } catch (error) {
+      setCreateError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось создать игру. Попробуйте ещё раз.",
+      );
+    } finally {
+      setCreating(false);
+    }
+  }
+
   return (
-    <main className="min-h-screen bg-forest px-5 py-10 text-cream">
-      <section className="mx-auto flex min-h-[70vh] max-w-lg flex-col items-center justify-center text-center">
-        <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-cranberry text-4xl shadow-lg shadow-black/20">
-          🎁
-        </div>
-        <p className="mb-3 text-sm font-semibold uppercase tracking-[0.2em] text-gold">
-          Secret Santa
-        </p>
-        <h1 className="text-4xl font-bold tracking-tight text-cream">
-          Тайный Санта
-        </h1>
+    <main className="min-h-screen bg-forest px-5 py-8 text-cream">
+      <section className="mx-auto flex w-full max-w-lg flex-col">
+        <header className="mb-8 text-center">
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-3xl bg-cranberry text-3xl shadow-lg shadow-black/20">
+            🎁
+          </div>
+          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-gold">
+            Secret Santa
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight text-cream">
+            Тайный Санта
+          </h1>
+        </header>
 
         {auth.status === "loading" && (
-          <div
-            className="mt-8 rounded-2xl border border-gold-light bg-gold px-5 py-4 text-sm font-medium text-ink shadow-lg shadow-black/10"
-            role="status"
-          >
+          <div className="rounded-2xl border border-gold-light bg-gold px-5 py-4 text-center text-sm font-medium text-ink shadow-lg shadow-black/10" role="status">
             Подключаемся к Telegram…
           </div>
         )}
 
         {auth.status === "demo" && (
-          <>
-            <p className="mt-4 max-w-sm text-base leading-7 text-cream/85">
-              Это предварительный просмотр приложения. Чтобы войти и
-              пользоваться обменом подарками, откройте Тайного Санту через
-              Telegram.
+          <div className="rounded-2xl border border-gold-light bg-gold px-5 py-5 text-ink shadow-lg shadow-black/10">
+            <h2 className="text-lg font-bold">Предварительный просмотр</h2>
+            <p className="mt-2 text-sm leading-6">
+              Чтобы создавать игры и участвовать в обмене подарками, откройте приложение через Telegram.
             </p>
-            <div className="mt-8 rounded-2xl border border-gold-light bg-gold px-5 py-3 text-sm font-medium text-ink shadow-lg shadow-black/10">
-              Демонстрационный режим · личные данные недоступны
-            </div>
-          </>
+          </div>
         )}
 
         {auth.status === "authenticated" && (
           <>
-            <p className="mt-4 text-base text-cream/90">
-              Добро пожаловать, {auth.user.first_name}!
-            </p>
-            <div className="mt-8 w-full rounded-2xl border border-gold-light bg-gold px-5 py-5 text-left text-ink shadow-lg shadow-black/10">
+            <div className="mb-6 rounded-2xl border border-gold-light bg-gold px-5 py-4 text-ink shadow-lg shadow-black/10">
               <p className="text-xs font-bold uppercase tracking-wider text-forest">
-                Ваш профиль
+                Привет, {auth.user.first_name}!
               </p>
-              <p className="mt-2 text-lg font-semibold">
-                {[auth.user.first_name, auth.user.last_name]
-                  .filter(Boolean)
-                  .join(" ")}
+              <p className="mt-1 text-lg font-semibold">Твои игры</p>
+              <p className="mt-1 text-sm text-ink-muted">
+                Создай игру или открой уже существующую.
               </p>
-              {auth.user.username && (
-                <p className="mt-1 text-sm text-ink-muted">
-                  @{auth.user.username}
+            </div>
+
+            {createdRoom && (
+              <div className="mb-5 rounded-2xl border-2 border-gold-light bg-gold px-5 py-5 text-ink shadow-lg shadow-black/10">
+                <p className="text-sm font-semibold text-forest">Игра создана!</p>
+                <h2 className="mt-1 text-xl font-bold">{createdRoom.name}</h2>
+                <p className="mt-4 text-xs font-bold uppercase tracking-wider text-ink-muted">
+                  Код приглашения
                 </p>
-              )}
-              <p className="mt-4 text-sm font-medium text-forest">
-                Telegram успешно авторизовал вас
-              </p>
+                <p className="mt-1 text-3xl font-bold tracking-[0.2em]">
+                  {createdRoom.join_code}
+                </p>
+                <p className="mt-2 text-sm text-ink-muted">
+                  Передай этот код друзьям, чтобы они могли найти игру.
+                </p>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowCreateForm((value) => !value);
+                setCreateError("");
+                setCreatedRoom(null);
+              }}
+              className="mb-5 w-full rounded-2xl bg-cranberry px-5 py-4 text-base font-bold text-white shadow-lg shadow-black/20 transition active:scale-[0.99]"
+            >
+              {showCreateForm ? "Закрыть форму" : "＋ Создать игру"}
+            </button>
+
+            {showCreateForm && (
+              <form
+                onSubmit={handleCreateRoom}
+                className="mb-6 rounded-2xl border border-gold-light bg-gold p-5 text-ink shadow-lg shadow-black/10"
+              >
+                <h2 className="text-lg font-bold">Новая игра</h2>
+                <label className="mt-4 block text-sm font-semibold" htmlFor="room-name">
+                  Название игры
+                </label>
+                <input
+                  id="room-name"
+                  value={roomName}
+                  onChange={(event) => setRoomName(event.target.value)}
+                  minLength={3}
+                  maxLength={50}
+                  required
+                  placeholder="Например, Новый год с друзьями"
+                  className="mt-2 w-full rounded-xl border border-forest/20 bg-white px-4 py-3 text-base text-ink outline-none focus:border-cranberry focus:ring-2 focus:ring-cranberry/20"
+                />
+                <label className="mt-4 block text-sm font-semibold" htmlFor="display-name">
+                  Твоё имя в этой игре
+                </label>
+                <input
+                  id="display-name"
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  minLength={1}
+                  maxLength={40}
+                  required
+                  placeholder="Например, Саша"
+                  className="mt-2 w-full rounded-xl border border-forest/20 bg-white px-4 py-3 text-base text-ink outline-none focus:border-cranberry focus:ring-2 focus:ring-cranberry/20"
+                />
+                <p className="mt-2 text-xs leading-5 text-ink-muted">
+                  Это имя увидят участники игры. Имя профиля Telegram не изменится.
+                </p>
+                {createError && (
+                  <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+                    {createError}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={creating || roomName.trim().length < 3 || !displayName.trim()}
+                  className="mt-5 w-full rounded-xl bg-cranberry px-4 py-3 font-bold text-white disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {creating ? "Создаём игру…" : "Создать игру"}
+                </button>
+              </form>
+            )}
+
+            {roomsError && (
+              <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+                {roomsError}
+              </div>
+            )}
+
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-lg font-bold">Мои игры</h2>
+              {roomsLoading && <span className="text-xs text-cream/70">Загрузка…</span>}
+            </div>
+
+            {!roomsLoading && rooms.length === 0 && !roomsError && (
+              <div className="rounded-2xl border border-gold-light/50 bg-white/5 px-5 py-8 text-center">
+                <div className="text-3xl">🎄</div>
+                <p className="mt-3 font-semibold">Пока нет игр</p>
+                <p className="mt-1 text-sm leading-6 text-cream/70">
+                  Создай первую игру и пригласи друзей.
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {rooms.map((room) => (
+                <article
+                  key={room.id}
+                  className="rounded-2xl border border-gold-light bg-gold px-5 py-4 text-ink shadow-lg shadow-black/10"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="text-lg font-bold">{room.name}</h3>
+                    <span className="shrink-0 rounded-full bg-forest/10 px-3 py-1 text-xs font-semibold text-forest">
+                      {statusLabel(room.status)}
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm text-ink-muted">
+                    Ты — {room.member.display_name}
+                    {room.member.role === "organizer" ? " · организатор" : ""}
+                  </p>
+                  <p className="mt-3 text-xs font-bold uppercase tracking-wider text-ink-muted">
+                    Код игры: <span className="ml-1 text-base tracking-widest text-forest">{room.join_code}</span>
+                  </p>
+                </article>
+              ))}
             </div>
           </>
         )}
 
         {auth.status === "error" && (
-          <div
-            className="mt-8 w-full rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800 shadow-lg shadow-black/10"
-            role="alert"
-          >
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800 shadow-lg shadow-black/10" role="alert">
             {auth.message}
           </div>
         )}
