@@ -39,6 +39,33 @@ async function readBodyLimited(request: Request): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
+function parseJoinBody(value: unknown): { joinCode: string; displayName: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new AppError(400, "INVALID_REQUEST", "Переданы некорректные данные.");
+  }
+
+  const body = value as Record<string, unknown>;
+  if (
+    typeof body.join_code !== "string" ||
+    typeof body.display_name !== "string" ||
+    Object.keys(body).some((key) => key !== "join_code" && key !== "display_name")
+  ) {
+    throw new AppError(400, "INVALID_REQUEST", "Укажи код приглашения и своё имя в игре.");
+  }
+
+  const joinCode = body.join_code.trim();
+  const displayName = body.display_name.trim();
+
+  if (!/^[0-9]{6}$/.test(joinCode)) {
+    throw new AppError(400, "INVALID_JOIN_CODE", "Код приглашения должен состоять из 6 цифр.");
+  }
+  if (displayName.length < 1 || displayName.length > 40) {
+    throw new AppError(400, "INVALID_DISPLAY_NAME", "Имя должно содержать от 1 до 40 символов.");
+  }
+
+  return { joinCode, displayName };
+}
+
 function parseCreateBody(value: unknown): { name: string; displayName: string } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new AppError(400, "INVALID_REQUEST", "Переданы некорректные данные.");
@@ -232,6 +259,54 @@ Deno.serve(async (request: Request): Promise<Response> => {
       } catch (error) {
         if (error instanceof AppError) throw error;
         throw new AppError(400, "INVALID_JSON", "Не удалось прочитать данные запроса.");
+      }
+
+      if (
+        typeof body === "object" &&
+        body !== null &&
+        !Array.isArray(body) &&
+        "join_code" in body
+      ) {
+        const { joinCode, displayName } = parseJoinBody(body);
+        const { data, error } = await supabase.rpc("join_room_with_code", {
+          p_user_id: claims.sub,
+          p_join_code: joinCode,
+          p_display_name: displayName,
+        });
+
+        if (error || !data) {
+          const message = error?.message ?? "";
+          const code = error?.code;
+          console.error("rooms: join RPC failed", { code });
+
+          if (message.includes("invalid_join_code")) {
+            throw new AppError(400, "INVALID_JOIN_CODE", "Проверь код приглашения.");
+          }
+          if (message.includes("invalid_display_name")) {
+            throw new AppError(400, "INVALID_DISPLAY_NAME", "Проверь своё имя.");
+          }
+          if (message.includes("user_not_found") || code === "23503") {
+            throw new AppError(404, "USER_NOT_FOUND", "Профиль пользователя не найден.");
+          }
+          if (message.includes("room_not_found")) {
+            throw new AppError(404, "ROOM_NOT_FOUND", "Игра с таким кодом не найдена.");
+          }
+          if (message.includes("registration_closed")) {
+            throw new AppError(409, "REGISTRATION_CLOSED", "Организатор закрыл регистрацию в этой игре.");
+          }
+          if (message.includes("room_not_accepting_members")) {
+            throw new AppError(409, "ROOM_NOT_ACCEPTING_MEMBERS", "Эта игра уже началась или завершена.");
+          }
+          if (message.includes("already_member")) {
+            throw new AppError(409, "ALREADY_MEMBER", "Ты уже состоишь в этой игре.");
+          }
+          if (message.includes("display_name_taken") || code === "23505") {
+            throw new AppError(409, "DISPLAY_NAME_TAKEN", "Это имя уже занято в игре. Выбери другое.");
+          }
+          throw new AppError(500, "ROOM_JOIN_FAILED", "Не удалось присоединиться к игре. Попробуй позже.");
+        }
+
+        return jsonResponse({ room: data }, 201, {}, request);
       }
 
       const { name, displayName } = parseCreateBody(body);
