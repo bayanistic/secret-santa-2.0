@@ -101,6 +101,55 @@ Deno.serve(async (request: Request): Promise<Response> => {
           throw new AppError(404, "ROOM_NOT_FOUND", "Игра не найдена или у тебя нет доступа.");
         }
 
+        const participantId = new URL(request.url).searchParams.get("participant_id");
+
+        if (participantId !== null) {
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(participantId)) {
+            throw new AppError(400, "INVALID_PARTICIPANT_ID", "Некорректный идентификатор участника.");
+          }
+
+          const { data: participant, error: participantError } = await supabase
+            .from("room_members")
+            .select("user_id, display_name, role, joined_at")
+            .eq("id", participantId)
+            .eq("room_id", roomId)
+            .eq("status", "active")
+            .maybeSingle();
+
+          if (participantError) {
+            console.error("rooms: participant profile lookup failed", { code: participantError.code });
+            throw new AppError(500, "PARTICIPANT_PROFILE_READ_FAILED", "Не удалось загрузить профиль участника.");
+          }
+          if (!participant) {
+            throw new AppError(404, "PARTICIPANT_NOT_FOUND", "Участник не найден.");
+          }
+
+          const { data: user, error: userError } = await supabase
+            .from("users")
+            .select("first_name, last_name, username")
+            .eq("id", participant.user_id)
+            .maybeSingle();
+
+          if (userError) {
+            console.error("rooms: participant user lookup failed", { code: userError.code });
+            throw new AppError(500, "PARTICIPANT_PROFILE_READ_FAILED", "Не удалось загрузить профиль участника.");
+          }
+          if (!user) {
+            throw new AppError(404, "PARTICIPANT_PROFILE_NOT_FOUND", "Профиль участника не найден.");
+          }
+
+          return jsonResponse({
+            profile: {
+              display_name: participant.display_name,
+              first_name: user.first_name,
+              last_name: user.last_name,
+              username: user.username,
+              role: participant.role,
+              joined_at: participant.joined_at,
+            },
+          }, 200, {}, request);
+        }
+
         const { data: participants, error: participantsError } = await supabase
           .from("room_members")
           .select("id, display_name, role, status, joined_at")
