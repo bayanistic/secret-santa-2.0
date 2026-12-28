@@ -37,6 +37,13 @@ type RoomParticipant = {
   joined_at: string;
 };
 
+type ExclusionPair = {
+  first_member_id: string;
+  first_name: string;
+  second_member_id: string;
+  second_name: string;
+};
+
 type AuthState =
   | { status: "loading" }
   | { status: "demo" }
@@ -120,6 +127,13 @@ export default function App({
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState("");
   const [settingsMessage, setSettingsMessage] = useState("");
+  const [exclusions, setExclusions] = useState<ExclusionPair[]>([]);
+  const [exclusionsLoading, setExclusionsLoading] = useState(false);
+  const [exclusionsError, setExclusionsError] = useState("");
+  const [exclusionsMessage, setExclusionsMessage] = useState("");
+  const [firstExclusionMember, setFirstExclusionMember] = useState("");
+  const [secondExclusionMember, setSecondExclusionMember] = useState("");
+  const [savingExclusion, setSavingExclusion] = useState(false);
 
   useEffect(() => {
     if (!telegramInitData) {
@@ -248,6 +262,11 @@ export default function App({
     setParticipants([]);
     setParticipantsError("");
     setParticipantsLoading(true);
+    setExclusions([]);
+    setExclusionsError("");
+    setExclusionsMessage("");
+    setFirstExclusionMember("");
+    setSecondExclusionMember("");
 
     try {
       const response = await fetch(
@@ -259,6 +278,21 @@ export default function App({
       );
       const payload = await readResponse<{ participants: RoomParticipant[] }>(response);
       setParticipants(payload.participants ?? []);
+      if (room.member.role === "organizer" && room.exclusions_enabled) {
+        setExclusionsLoading(true);
+        try {
+          const exclusionsResponse = await fetch(
+            `${SUPABASE_URL}/functions/v1/rooms?room_id=${encodeURIComponent(room.id)}&exclusions=1`,
+            { headers: { Authorization: `Bearer ${auth.accessToken}` } },
+          );
+          const exclusionsPayload = await readResponse<{ exclusions: ExclusionPair[] }>(exclusionsResponse);
+          setExclusions(exclusionsPayload.exclusions ?? []);
+        } catch (error) {
+          setExclusionsError(error instanceof Error ? error.message : "Не удалось загрузить исключения.");
+        } finally {
+          setExclusionsLoading(false);
+        }
+      }
     } catch (error) {
       setParticipantsError(
         error instanceof Error
@@ -326,6 +360,79 @@ export default function App({
       setSettingsError(error instanceof Error ? error.message : "Не удалось изменить настройку.");
     } finally {
       setSavingSettings(false);
+    }
+  }
+
+  async function refreshExclusions(roomId: string, accessToken: string) {
+    const response = await fetch(
+      `${SUPABASE_URL}/functions/v1/rooms?room_id=${encodeURIComponent(roomId)}&exclusions=1`,
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    const payload = await readResponse<{ exclusions: ExclusionPair[] }>(response);
+    setExclusions(payload.exclusions ?? []);
+  }
+
+  async function handleAddExclusion() {
+    if (auth.status !== "authenticated" || !selectedRoom || savingExclusion) return;
+    if (!firstExclusionMember || !secondExclusionMember || firstExclusionMember === secondExclusionMember) {
+      setExclusionsError("Выбери двух разных участников.");
+      return;
+    }
+    setSavingExclusion(true);
+    setExclusionsError("");
+    setExclusionsMessage("");
+    try {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({
+          action: "set_exclusion_pair",
+          room_id: selectedRoom.id,
+          first_member_id: firstExclusionMember,
+          second_member_id: secondExclusionMember,
+        }),
+      });
+      await readResponse<{ result: unknown }>(response);
+      await refreshExclusions(selectedRoom.id, auth.accessToken);
+      setFirstExclusionMember("");
+      setSecondExclusionMember("");
+      setExclusionsMessage("Пара исключений добавлена.");
+    } catch (error) {
+      setExclusionsError(error instanceof Error ? error.message : "Не удалось добавить исключение.");
+    } finally {
+      setSavingExclusion(false);
+    }
+  }
+
+  async function handleRemoveExclusion(pair: ExclusionPair) {
+    if (auth.status !== "authenticated" || !selectedRoom || savingExclusion) return;
+    setSavingExclusion(true);
+    setExclusionsError("");
+    setExclusionsMessage("");
+    try {
+      const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({
+          action: "remove_exclusion_pair",
+          room_id: selectedRoom.id,
+          first_member_id: pair.first_member_id,
+          second_member_id: pair.second_member_id,
+        }),
+      });
+      await readResponse<{ result: unknown }>(response);
+      await refreshExclusions(selectedRoom.id, auth.accessToken);
+      setExclusionsMessage("Пара исключений удалена.");
+    } catch (error) {
+      setExclusionsError(error instanceof Error ? error.message : "Не удалось удалить исключение.");
+    } finally {
+      setSavingExclusion(false);
     }
   }
 
@@ -501,6 +608,74 @@ export default function App({
                     <p className="mt-2 text-xs leading-5 text-ink-muted">Настройки доступны только организатору до начала игры. Включение исключений разрешает настроить пары, которые не должны выпадать друг другу.</p>
                     {settingsError && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{settingsError}</p>}
                     {settingsMessage && <p className="mt-3 text-sm font-semibold text-forest" role="status">{settingsMessage}</p>}
+                    {selectedRoom.exclusions_enabled && (
+                      <div className="mt-5 border-t border-forest/15 pt-5">
+                        <h4 className="text-base font-bold">Кто не должен получить друг друга</h4>
+                        <p className="mt-1 text-xs leading-5 text-ink-muted">
+                          Выбери двух участников. Они не выпадут друг другу при жеребьёвке. Каждый участник может быть только в одной паре.
+                        </p>
+                        {exclusionsLoading && <p className="mt-3 text-sm text-ink-muted" role="status">Загружаем пары…</p>}
+                        {!exclusionsLoading && (
+                          <div className="mt-3 space-y-3">
+                            <label className="block text-sm font-semibold" htmlFor="exclusion-first">Первый участник</label>
+                            <select
+                              id="exclusion-first"
+                              value={firstExclusionMember}
+                              onChange={(event) => setFirstExclusionMember(event.target.value)}
+                              disabled={savingExclusion || participants.length < 2}
+                              className="w-full rounded-xl border border-forest/20 bg-white px-3 py-3 text-sm text-ink"
+                            >
+                              <option value="">Выбери участника</option>
+                              {participants.map((participant) => (
+                                <option key={participant.id} value={participant.id}>{participant.display_name}</option>
+                              ))}
+                            </select>
+                            <label className="block text-sm font-semibold" htmlFor="exclusion-second">Второй участник</label>
+                            <select
+                              id="exclusion-second"
+                              value={secondExclusionMember}
+                              onChange={(event) => setSecondExclusionMember(event.target.value)}
+                              disabled={savingExclusion || participants.length < 2}
+                              className="w-full rounded-xl border border-forest/20 bg-white px-3 py-3 text-sm text-ink"
+                            >
+                              <option value="">Выбери участника</option>
+                              {participants.filter((participant) => participant.id !== firstExclusionMember).map((participant) => (
+                                <option key={participant.id} value={participant.id}>{participant.display_name}</option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => void handleAddExclusion()}
+                              disabled={savingExclusion || !firstExclusionMember || !secondExclusionMember}
+                              className="w-full rounded-xl bg-cranberry px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
+                            >
+                              {savingExclusion ? "Сохраняем…" : "Добавить пару"}
+                            </button>
+                          </div>
+                        )}
+                        <div className="mt-4 space-y-2">
+                          <p className="text-sm font-bold">Текущие пары ({exclusions.length})</p>
+                          {exclusions.length === 0 && !exclusionsLoading && (
+                            <p className="rounded-xl bg-white/50 px-3 py-3 text-sm text-ink-muted">Пока нет исключений.</p>
+                          )}
+                          {exclusions.map((pair) => (
+                            <div key={pair.first_member_id + pair.second_member_id} className="flex items-center justify-between gap-3 rounded-xl bg-white/60 px-3 py-3">
+                              <p className="min-w-0 text-sm font-semibold">{pair.first_name} <span className="text-ink-muted">↔</span> {pair.second_name}</p>
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveExclusion(pair)}
+                                disabled={savingExclusion}
+                                className="shrink-0 rounded-lg bg-forest/10 px-3 py-2 text-xs font-bold text-forest disabled:opacity-50"
+                              >
+                                Удалить
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {exclusionsError && <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{exclusionsError}</p>}
+                    {exclusionsMessage && <p className="mt-3 text-sm font-semibold text-forest" role="status">{exclusionsMessage}</p>}
                   </div>
                 )}
 
