@@ -114,7 +114,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
 
         const { data: membership, error: membershipError } = await supabase
           .from("room_members")
-          .select("id")
+          .select("id, role")
           .eq("room_id", roomId)
           .eq("user_id", claims.sub)
           .eq("status", "active")
@@ -126,6 +126,50 @@ Deno.serve(async (request: Request): Promise<Response> => {
         }
         if (!membership) {
           throw new AppError(404, "ROOM_NOT_FOUND", "Игра не найдена или у тебя нет доступа.");
+        }
+
+        const exclusionsRequested = new URL(request.url).searchParams.get("exclusions");
+        if (exclusionsRequested === "1") {
+          if (membership.role !== "organizer") {
+            throw new AppError(403, "ORGANIZER_REQUIRED", "Просматривать исключения может только организатор.");
+          }
+          const { data: exclusionRows, error: exclusionError } = await supabase
+            .from("room_exclusions")
+            .select("user_id, excluded_user_id")
+            .eq("room_id", roomId)
+            .not("excluded_user_id", "is", null);
+          if (exclusionError) {
+            console.error("rooms: exclusions query failed", { code: exclusionError.code });
+            throw new AppError(500, "EXCLUSIONS_READ_FAILED", "Не удалось загрузить исключения.");
+          }
+          const memberIds = [...new Set((exclusionRows ?? []).flatMap((row) => [row.user_id, row.excluded_user_id]))];
+          const { data: memberRows, error: memberError } = await supabase
+            .from("room_members")
+            .select("id, user_id, display_name")
+            .eq("room_id", roomId)
+            .eq("status", "active")
+            .in("user_id", memberIds);
+          if (memberError) {
+            console.error("rooms: exclusion members query failed", { code: memberError.code });
+            throw new AppError(500, "EXCLUSIONS_READ_FAILED", "Не удалось загрузить участников исключений.");
+          }
+          const memberByUserId = new Map((memberRows ?? []).map((member) => [member.user_id, member]));
+          const pairs = new Map<string, { first_member_id: string; first_name: string; second_member_id: string; second_name: string }>();
+          for (const row of exclusionRows ?? []) {
+            const first = memberByUserId.get(row.user_id);
+            const second = memberByUserId.get(row.excluded_user_id);
+            if (!first || !second) continue;
+            const key = [row.user_id, row.excluded_user_id].sort().join(":");
+            if (!pairs.has(key)) {
+              pairs.set(key, {
+                first_member_id: first.id,
+                first_name: first.display_name,
+                second_member_id: second.id,
+                second_name: second.display_name,
+              });
+            }
+          }
+          return jsonResponse({ exclusions: [...pairs.values()] }, 200, {}, request);
         }
 
         const participantId = new URL(request.url).searchParams.get("participant_id");
@@ -327,6 +371,78 @@ Deno.serve(async (request: Request): Promise<Response> => {
         throw new AppError(500, "ROOM_UPDATE_FAILED", "Не удалось сохранить настройки игры.");
       }
       return jsonResponse({ room: updatedRoom }, 200, {}, request);
+    }
+
+    if (request.method === "POST" || request.method === "DELETE") {
+      const contentType = request.headers.get("content-type") ?? "";
+      if (!contentType.toLowerCase().includes("application/json")) {
+        throw new AppError(400, "INVALID_CONTENT_TYPE", "Ожидается JSON.");
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(await readBodyLimited(request));
+      } catch (error) {
+        if (error instanceof AppError) throw error;
+        throw new AppError(400, "INVALID_JSON", "Не удалось прочитать данные запроса.");
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        throw new AppError(400, "INVALID_REQUEST", "Переданы некорректные данные.");
+      }
+      const input = body as Record<string, unknown>;
+      if (input.action === "set_exclusion_pair" || input.action === "remove_exclusion_pair") {
+        if (Object.keys(input).some((key) => !["action", "room_id", "first_member_id", "second_member_id"].includes(key)) ||
+            typeof input.room_id !== "string" ||
+            typeof input.first_member_id !== "string" ||
+            typeof input.second_member_id !== "string" ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.room_id) ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.first_member_id) ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.second_member_id)) {
+          throw new AppError(400, "INVALID_EXCLUSION_PAIR", "Выбери двух корректных участников.");
+        }
+        if (request.method === "DELETE" && input.action !== "remove_exclusion_pair") {
+          throw new AppError(400, "INVALID_ACTION", "Для удаления укажи действие remove_exclusion_pair.");
+        }
+        if (request.method === "POST" && input.action !== "set_exclusion_pair") {
+          throw new AppError(400, "INVALID_ACTION", "Для добавления укажи действие set_exclusion_pair.");
+        }
+        const rpcName = input.action === "set_exclusion_pair"
+          ? "set_room_exclusion_pair"
+          : "remove_room_exclusion_pair";
+        const { data, error } = await supabase.rpc(rpcName, {
+          p_actor_user_id: claims.sub,
+          p_room_id: input.room_id,
+          p_first_member_id: input.first_member_id,
+          p_second_member_id: input.second_member_id,
+        });
+        if (error || !data) {
+          const message = error?.message ?? "";
+          const code = error?.code;
+          console.error("rooms: exclusion pair RPC failed", { code, action: input.action });
+          if (message.includes("organizer_required") || code === "42501") {
+            throw new AppError(403, "ORGANIZER_REQUIRED", "Управлять исключениями может только организатор.");
+          }
+          if (message.includes("room_not_found")) {
+            throw new AppError(404, "ROOM_NOT_FOUND", "Игра не найдена.");
+          }
+          if (message.includes("room_settings_locked")) {
+            throw new AppError(409, "ROOM_SETTINGS_LOCKED", "После начала игры исключения менять нельзя.");
+          }
+          if (message.includes("exclusions_disabled")) {
+            throw new AppError(409, "EXCLUSIONS_DISABLED", "Сначала включи исключения в настройках игры.");
+          }
+          if (message.includes("active_members_required") || message.includes("members_not_found")) {
+            throw new AppError(404, "MEMBERS_NOT_FOUND", "Один или оба участника больше не состоят в игре.");
+          }
+          if (message.includes("member_already_has_exclusion") || code === "23505") {
+            throw new AppError(409, "MEMBER_ALREADY_EXCLUDED", "Один из участников уже состоит в другой паре исключений.");
+          }
+          if (message.includes("invalid_exclusion_pair")) {
+            throw new AppError(400, "INVALID_EXCLUSION_PAIR", "Нельзя выбрать одного и того же участника дважды.");
+          }
+          throw new AppError(500, "EXCLUSION_UPDATE_FAILED", "Не удалось изменить исключение. Попробуй позже.");
+        }
+        return jsonResponse({ result: data }, request.method === "POST" ? 201 : 200, {}, request);
+      }
     }
 
     if (request.method === "POST") {
