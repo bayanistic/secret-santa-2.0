@@ -11,7 +11,7 @@ import { jsonResponse, optionsResponse } from "../_shared/http.ts";
 
 const MAX_BODY_BYTES = 4 * 1024;
 const ROOM_SELECT =
-  "room_id, display_name, role, status, joined_at, rooms!inner(id, name, join_code, status, owner_user_id, registration_open, exclusions_enabled, created_at, updated_at)";
+  "room_id, display_name, role, status, joined_at, rooms!room_members_room_id_fkey!inner(id, name, join_code, status, owner_user_id, registration_open, exclusions_enabled, created_at, updated_at)";
 
 async function readBodyLimited(request: Request): Promise<string> {
   const reader = request.body?.getReader();
