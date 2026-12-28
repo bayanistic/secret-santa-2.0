@@ -242,6 +242,93 @@ Deno.serve(async (request: Request): Promise<Response> => {
       return jsonResponse({ rooms }, 200, {}, request);
     }
 
+    if (request.method === "PATCH") {
+      const contentType = request.headers.get("content-type") ?? "";
+      if (!contentType.toLowerCase().includes("application/json")) {
+        throw new AppError(400, "INVALID_CONTENT_TYPE", "Ожидается JSON.");
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(await readBodyLimited(request));
+      } catch (error) {
+        if (error instanceof AppError) throw error;
+        throw new AppError(400, "INVALID_JSON", "Не удалось прочитать данные запроса.");
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        throw new AppError(400, "INVALID_REQUEST", "Переданы некорректные данные.");
+      }
+      const input = body as Record<string, unknown>;
+      const allowedKeys = ["room_id", "name", "registration_open", "exclusions_enabled"];
+      if (Object.keys(input).some((key) => !allowedKeys.includes(key)) ||
+          typeof input.room_id !== "string" ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.room_id)) {
+        throw new AppError(400, "INVALID_REQUEST", "Укажи корректную игру и настройки.");
+      }
+      const updates: Record<string, unknown> = {};
+      if ("name" in input) {
+        if (typeof input.name !== "string" || input.name.trim().length < 3 || input.name.trim().length > 50) {
+          throw new AppError(400, "INVALID_ROOM_NAME", "Название игры должно содержать от 3 до 50 символов.");
+        }
+        updates.name = input.name.trim();
+      }
+      if ("registration_open" in input) {
+        if (typeof input.registration_open !== "boolean") {
+          throw new AppError(400, "INVALID_REGISTRATION_SETTING", "Некорректная настройка регистрации.");
+        }
+        updates.registration_open = input.registration_open;
+      }
+      if ("exclusions_enabled" in input) {
+        if (typeof input.exclusions_enabled !== "boolean") {
+          throw new AppError(400, "INVALID_EXCLUSIONS_SETTING", "Некорректная настройка исключений.");
+        }
+        updates.exclusions_enabled = input.exclusions_enabled;
+      }
+      if (Object.keys(updates).length === 0) {
+        throw new AppError(400, "EMPTY_UPDATE", "Нет настроек для изменения.");
+      }
+
+      const { data: membership, error: membershipError } = await supabase
+        .from("room_members")
+        .select("role")
+        .eq("room_id", input.room_id)
+        .eq("user_id", claims.sub)
+        .eq("status", "active")
+        .maybeSingle();
+      if (membershipError) {
+        console.error("rooms: organizer check failed", { code: membershipError.code });
+        throw new AppError(500, "ROOM_ACCESS_CHECK_FAILED", "Не удалось проверить права доступа.");
+      }
+      if (!membership || membership.role !== "organizer") {
+        throw new AppError(403, "ORGANIZER_REQUIRED", "Изменять настройки может только организатор.");
+      }
+
+      const { data: currentRoom, error: currentRoomError } = await supabase
+        .from("rooms")
+        .select("status")
+        .eq("id", input.room_id)
+        .maybeSingle();
+      if (currentRoomError) {
+        console.error("rooms: settings status lookup failed", { code: currentRoomError.code });
+        throw new AppError(500, "ROOM_READ_FAILED", "Не удалось загрузить игру.");
+      }
+      if (!currentRoom || currentRoom.status !== "waiting") {
+        throw new AppError(409, "ROOM_SETTINGS_LOCKED", "Настройки нельзя менять после начала игры.");
+      }
+
+      updates.updated_at = new Date().toISOString();
+      const { data: updatedRoom, error: updateError } = await supabase
+        .from("rooms")
+        .update(updates)
+        .eq("id", input.room_id)
+        .select("id, name, join_code, status, registration_open, exclusions_enabled, created_at, updated_at")
+        .single();
+      if (updateError || !updatedRoom) {
+        console.error("rooms: settings update failed", { code: updateError?.code });
+        throw new AppError(500, "ROOM_UPDATE_FAILED", "Не удалось сохранить настройки игры.");
+      }
+      return jsonResponse({ room: updatedRoom }, 200, {}, request);
+    }
+
     if (request.method === "POST") {
       const contentType = request.headers.get("content-type") ?? "";
       if (!contentType.toLowerCase().includes("application/json")) {
