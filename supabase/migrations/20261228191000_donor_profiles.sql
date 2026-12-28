@@ -75,7 +75,7 @@ create table public.donor_name_moderation_history (
       (status in (
         'approved'::public.donor_name_moderation_status,
         'rejected'::public.donor_name_moderation_status
-      ) and admin_user_id is not null)
+      ))
     )
 );
 
