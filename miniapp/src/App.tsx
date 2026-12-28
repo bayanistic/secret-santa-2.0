@@ -36,6 +36,15 @@ type RoomParticipant = {
   joined_at: string;
 };
 
+type ParticipantProfile = {
+  display_name: string;
+  first_name: string;
+  last_name: string | null;
+  username: string | null;
+  role: "organizer" | "participant";
+  joined_at: string;
+};
+
 type AuthState =
   | { status: "loading" }
   | { status: "demo" }
@@ -110,6 +119,9 @@ export default function App({
   const [participants, setParticipants] = useState<RoomParticipant[]>([]);
   const [participantsLoading, setParticipantsLoading] = useState(false);
   const [participantsError, setParticipantsError] = useState("");
+  const [participantProfile, setParticipantProfile] = useState<ParticipantProfile | null>(null);
+  const [participantProfileLoading, setParticipantProfileLoading] = useState(false);
+  const [participantProfileError, setParticipantProfileError] = useState("");
 
   useEffect(() => {
     if (!telegramInitData) {
@@ -257,6 +269,34 @@ export default function App({
     }
   }
 
+  async function openParticipant(participant: RoomParticipant) {
+    if (auth.status !== "authenticated" || !selectedRoom) return;
+
+    setParticipantProfile(null);
+    setParticipantProfileError("");
+    setParticipantProfileLoading(true);
+
+    try {
+      const params = new URLSearchParams({
+        room_id: selectedRoom.id,
+        participant_id: participant.id,
+      });
+      const endpoint = SUPABASE_URL + "/functions/v1/rooms?" + params.toString();
+      const response = await fetch(endpoint, {
+        method: "GET",
+        headers: { Authorization: "Bearer " + auth.accessToken },
+      });
+      const payload = await readResponse<{ profile: ParticipantProfile }>(response);
+      setParticipantProfile(payload.profile);
+    } catch (error) {
+      setParticipantProfileError(
+        error instanceof Error ? error.message : "Не удалось загрузить профиль участника.",
+      );
+    } finally {
+      setParticipantProfileLoading(false);
+    }
+  }
+
   async function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (auth.status !== "authenticated" || creating) return;
@@ -359,6 +399,30 @@ export default function App({
                   <p><span className="font-semibold">Исключения:</span> {selectedRoom.exclusions_enabled ? "Включены" : "Выключены"}</p>
                 </div>
 
+                {participantProfileLoading && (
+                  <p className="mt-5 rounded-xl bg-white/60 p-4 text-sm text-ink-muted" role="status">Загружаем профиль…</p>
+                )}
+                {participantProfileError && (
+                  <p className="mt-5 rounded-xl bg-red-50 p-3 text-sm text-red-800" role="alert">{participantProfileError}</p>
+                )}
+                {participantProfile && (
+                  <div className="mt-5 rounded-xl border border-forest/15 bg-white/60 p-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="text-lg font-bold">Профиль участника</h3>
+                      <button type="button" onClick={() => setParticipantProfile(null)} className="rounded-lg bg-forest/10 px-3 py-1 text-sm font-semibold text-forest">Закрыть</button>
+                    </div>
+                    <p className="mt-3 text-xl font-bold">{participantProfile.display_name}</p>
+                    <p className="mt-1 text-sm text-ink-muted">
+                      {[participantProfile.first_name, participantProfile.last_name].filter(Boolean).join(" ") || "Имя не указано"}
+                    </p>
+                    {participantProfile.username && (
+                      <p className="mt-2 text-sm text-forest">@{participantProfile.username}</p>
+                    )}
+                    <p className="mt-3 text-sm"><span className="font-semibold">Роль:</span> {participantProfile.role === "organizer" ? "Организатор" : "Участник"}</p>
+                    <p className="mt-1 text-sm"><span className="font-semibold">В игре с:</span> {new Date(participantProfile.joined_at).toLocaleDateString("ru-RU")}</p>
+                  </div>
+                )}
+
                 <div className="mt-6 border-t border-forest/15 pt-5">
                   <div className="flex items-center justify-between">
                     <h3 className="text-lg font-bold">Участники</h3>
@@ -378,7 +442,7 @@ export default function App({
                     <ul className="mt-3 space-y-2">
                       {participants.map((participant) => (
                         <li key={participant.id} className="flex items-center justify-between rounded-xl bg-white/60 px-3 py-3">
-                          <span className="font-semibold">{participant.display_name}</span>
+                          <button type="button" onClick={() => void openParticipant(participant)} className="text-left font-semibold text-forest underline-offset-2 hover:underline">{participant.display_name}</button>
                           <span className="text-xs text-ink-muted">
                             {participant.role === "organizer" ? "Организатор" : "Участник"}
                           </span>
