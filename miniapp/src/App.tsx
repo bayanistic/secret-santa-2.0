@@ -41,14 +41,24 @@ type AppProps = {
 
 async function readResponse<T>(response: Response): Promise<T> {
   const payload = (await response.json().catch(() => null)) as
-    | (T & { error?: string; message?: string })
+    | (T & {
+        error?: string | { code?: string; message?: string };
+        message?: string;
+      })
     | null;
 
   if (!response.ok) {
-    throw new Error(
+    const nestedError =
+      payload?.error && typeof payload.error === "object"
+        ? payload.error.message
+        : undefined;
+    const errorText =
       payload?.message ||
-        payload?.error ||
-        "Не удалось связаться с сервером. Попробуйте позже.",
+      nestedError ||
+      (typeof payload?.error === "string" ? payload.error : undefined);
+
+    throw new Error(
+      errorText || "Не удалось связаться с сервером. Попробуйте позже.",
     );
   }
 
