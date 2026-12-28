@@ -28,6 +28,14 @@ type Room = {
   };
 };
 
+type RoomParticipant = {
+  id: string;
+  display_name: string;
+  role: "organizer" | "participant";
+  status: string;
+  joined_at: string;
+};
+
 type AuthState =
   | { status: "loading" }
   | { status: "demo" }
@@ -99,6 +107,9 @@ export default function App({
   const [createError, setCreateError] = useState("");
   const [createdRoom, setCreatedRoom] = useState<Room | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
+  const [participants, setParticipants] = useState<RoomParticipant[]>([]);
+  const [participantsLoading, setParticipantsLoading] = useState(false);
+  const [participantsError, setParticipantsError] = useState("");
 
   useEffect(() => {
     if (!telegramInitData) {
@@ -217,6 +228,35 @@ export default function App({
     };
   }, [auth]);
 
+  async function openRoom(room: Room) {
+    if (auth.status !== "authenticated") return;
+
+    setSelectedRoom(room);
+    setParticipants([]);
+    setParticipantsError("");
+    setParticipantsLoading(true);
+
+    try {
+      const response = await fetch(
+        `${SUPABASE_URL}/functions/v1/rooms?room_id=${encodeURIComponent(room.id)}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${auth.accessToken}` },
+        },
+      );
+      const payload = await readResponse<{ participants: RoomParticipant[] }>(response);
+      setParticipants(payload.participants ?? []);
+    } catch (error) {
+      setParticipantsError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось загрузить участников игры.",
+      );
+    } finally {
+      setParticipantsLoading(false);
+    }
+  }
+
   async function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (auth.status !== "authenticated" || creating) return;
@@ -317,6 +357,35 @@ export default function App({
                   <p><span className="font-semibold">Твоя роль:</span> {selectedRoom.member.role === "organizer" ? "Организатор" : "Участник"}</p>
                   <p><span className="font-semibold">Регистрация:</span> {selectedRoom.registration_open ? "Открыта" : "Закрыта"}</p>
                   <p><span className="font-semibold">Исключения:</span> {selectedRoom.exclusions_enabled ? "Включены" : "Выключены"}</p>
+                </div>
+
+                <div className="mt-6 border-t border-forest/15 pt-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-lg font-bold">Участники</h3>
+                    <span className="rounded-full bg-forest/10 px-3 py-1 text-xs font-bold text-forest">
+                      {participants.length}
+                    </span>
+                  </div>
+                  {participantsLoading && (
+                    <p className="mt-3 text-sm text-ink-muted" role="status">Загружаем участников…</p>
+                  )}
+                  {participantsError && (
+                    <p className="mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
+                      {participantsError}
+                    </p>
+                  )}
+                  {!participantsLoading && !participantsError && (
+                    <ul className="mt-3 space-y-2">
+                      {participants.map((participant) => (
+                        <li key={participant.id} className="flex items-center justify-between rounded-xl bg-white/60 px-3 py-3">
+                          <span className="font-semibold">{participant.display_name}</span>
+                          <span className="text-xs text-ink-muted">
+                            {participant.role === "organizer" ? "Организатор" : "Участник"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </section>
             ) : (
@@ -425,7 +494,7 @@ export default function App({
                 <button
                   type="button"
                   key={room.id}
-                  onClick={() => setSelectedRoom(room)}
+                  onClick={() => void openRoom(room)}
                   className="block w-full rounded-2xl border border-gold-light bg-gold px-5 py-4 text-left text-ink shadow-lg shadow-black/10 transition active:scale-[0.99]"
                 >
                   <div className="flex items-start justify-between gap-3">
