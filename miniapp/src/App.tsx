@@ -98,6 +98,7 @@ export default function App({
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
   const [createdRoom, setCreatedRoom] = useState<Room | null>(null);
+  const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
 
   useEffect(() => {
     if (!telegramInitData) {
@@ -295,6 +296,31 @@ export default function App({
               </p>
             </div>
 
+            {selectedRoom ? (
+              <section className="rounded-2xl border border-gold-light bg-gold px-5 py-5 text-ink shadow-lg shadow-black/10">
+                <button
+                  type="button"
+                  onClick={() => setSelectedRoom(null)}
+                  className="mb-5 rounded-xl bg-forest/10 px-4 py-2 text-sm font-bold text-forest"
+                >
+                  ← К списку игр
+                </button>
+                <p className="text-xs font-bold uppercase tracking-wider text-forest">Игра</p>
+                <h2 className="mt-1 text-2xl font-bold">{selectedRoom.name}</h2>
+                <p className="mt-3 text-sm text-ink-muted">{statusLabel(selectedRoom.status)}</p>
+                <div className="mt-5 rounded-xl bg-white/60 p-4">
+                  <p className="text-xs font-bold uppercase tracking-wider text-ink-muted">Код приглашения</p>
+                  <p className="mt-1 text-3xl font-bold tracking-[0.2em]">{selectedRoom.join_code}</p>
+                </div>
+                <div className="mt-4 space-y-3 text-sm">
+                  <p><span className="font-semibold">Твоё имя:</span> {selectedRoom.member.display_name}</p>
+                  <p><span className="font-semibold">Твоя роль:</span> {selectedRoom.member.role === "organizer" ? "Организатор" : "Участник"}</p>
+                  <p><span className="font-semibold">Регистрация:</span> {selectedRoom.registration_open ? "Открыта" : "Закрыта"}</p>
+                  <p><span className="font-semibold">Исключения:</span> {selectedRoom.exclusions_enabled ? "Включены" : "Выключены"}</p>
+                </div>
+              </section>
+            ) : (
+              <>
             {createdRoom && (
               <div className="mb-5 rounded-2xl border-2 border-gold-light bg-gold px-5 py-5 text-ink shadow-lg shadow-black/10">
                 <p className="text-sm font-semibold text-forest">Игра создана!</p>
@@ -396,9 +422,11 @@ export default function App({
 
             <div className="space-y-3">
               {rooms.map((room) => (
-                <article
+                <button
+                  type="button"
                   key={room.id}
-                  className="rounded-2xl border border-gold-light bg-gold px-5 py-4 text-ink shadow-lg shadow-black/10"
+                  onClick={() => setSelectedRoom(room)}
+                  className="block w-full rounded-2xl border border-gold-light bg-gold px-5 py-4 text-left text-ink shadow-lg shadow-black/10 transition active:scale-[0.99]"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <h3 className="text-lg font-bold">{room.name}</h3>
@@ -413,9 +441,11 @@ export default function App({
                   <p className="mt-3 text-xs font-bold uppercase tracking-wider text-ink-muted">
                     Код игры: <span className="ml-1 text-base tracking-widest text-forest">{room.join_code}</span>
                   </p>
-                </article>
+                </button>
               ))}
             </div>
+              </>
+            )}
           </>
         )}
 
