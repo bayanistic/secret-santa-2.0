@@ -125,19 +125,21 @@ export default function App({
   }, [telegramInitData, telegramSdkError]);
 
   return (
-    <main className="min-h-screen bg-snow px-5 py-10 text-midnight">
+    <main className="min-h-screen bg-forest px-5 py-10 text-cream">
       <section className="mx-auto flex min-h-[70vh] max-w-lg flex-col items-center justify-center text-center">
-        <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-cranberry text-4xl shadow-lg">
+        <div className="mb-6 flex h-20 w-20 items-center justify-center rounded-3xl bg-cranberry text-4xl shadow-lg shadow-black/20">
           🎁
         </div>
-        <p className="mb-3 text-sm font-semibold uppercase tracking-[0.2em] text-pine">
+        <p className="mb-3 text-sm font-semibold uppercase tracking-[0.2em] text-gold">
           Secret Santa
         </p>
-        <h1 className="text-4xl font-bold tracking-tight">Тайный Санта</h1>
+        <h1 className="text-4xl font-bold tracking-tight text-cream">
+          Тайный Санта
+        </h1>
 
         {auth.status === "loading" && (
           <div
-            className="mt-8 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-sm text-slate-600 shadow-sm"
+            className="mt-8 rounded-2xl border border-gold-light bg-gold px-5 py-4 text-sm font-medium text-ink shadow-lg shadow-black/10"
             role="status"
           >
             Подключаемся к Telegram…
@@ -146,12 +148,12 @@ export default function App({
 
         {auth.status === "demo" && (
           <>
-            <p className="mt-4 max-w-sm text-base leading-7 text-slate-600">
+            <p className="mt-4 max-w-sm text-base leading-7 text-cream/85">
               Это предварительный просмотр приложения. Чтобы войти и
               пользоваться обменом подарками, откройте Тайного Санту через
               Telegram.
             </p>
-            <div className="mt-8 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm text-slate-500 shadow-sm">
+            <div className="mt-8 rounded-2xl border border-gold-light bg-gold px-5 py-3 text-sm font-medium text-ink shadow-lg shadow-black/10">
               Демонстрационный режим · личные данные недоступны
             </div>
           </>
@@ -159,11 +161,11 @@ export default function App({
 
         {auth.status === "authenticated" && (
           <>
-            <p className="mt-4 text-base text-slate-600">
+            <p className="mt-4 text-base text-cream/90">
               Добро пожаловать, {auth.user.first_name}!
             </p>
-            <div className="mt-8 w-full rounded-2xl border border-slate-200 bg-white px-5 py-5 text-left shadow-sm">
-              <p className="text-xs font-semibold uppercase tracking-wider text-pine">
+            <div className="mt-8 w-full rounded-2xl border border-gold-light bg-gold px-5 py-5 text-left text-ink shadow-lg shadow-black/10">
+              <p className="text-xs font-bold uppercase tracking-wider text-forest">
                 Ваш профиль
               </p>
               <p className="mt-2 text-lg font-semibold">
@@ -172,11 +174,11 @@ export default function App({
                   .join(" ")}
               </p>
               {auth.user.username && (
-                <p className="mt-1 text-sm text-slate-500">
+                <p className="mt-1 text-sm text-ink-muted">
                   @{auth.user.username}
                 </p>
               )}
-              <p className="mt-4 text-sm text-pine">
+              <p className="mt-4 text-sm font-medium text-forest">
                 Telegram успешно авторизовал вас
               </p>
             </div>
@@ -185,7 +187,7 @@ export default function App({
 
         {auth.status === "error" && (
           <div
-            className="mt-8 w-full rounded-2xl border border-red-200 bg-white px-5 py-4 text-sm text-red-700 shadow-sm"
+            className="mt-8 w-full rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800 shadow-lg shadow-black/10"
             role="alert"
           >
             {auth.message}
