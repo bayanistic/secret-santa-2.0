@@ -9,6 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@tma.js/sdk": "^4.0.0",
+    "@tma.js/sdk-react": "^4.0.0",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },
