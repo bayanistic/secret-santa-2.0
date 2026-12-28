@@ -53,6 +53,7 @@ create table public.draw_schedules (
       created_by_member_status
     )
     references public.room_members (room_id, user_id, role, status)
+    on delete cascade
 );
 
 -- Keep historical schedules, but allow only one active schedule per room.
