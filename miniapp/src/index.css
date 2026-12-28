@@ -9,16 +9,21 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  background: #173D32;
+  color: #FFF8E9;
 }
 
 * {
   box-sizing: border-box;
 }
 
-html, body, #root {
+html,
+body,
+#root {
   min-width: 320px;
   min-height: 100%;
   margin: 0;
+  background: #173D32;
 }
 
 body {
