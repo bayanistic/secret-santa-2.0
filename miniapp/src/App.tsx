@@ -172,6 +172,7 @@ export default function App({
   useEffect(() => {
     if (auth.status !== "authenticated") return;
 
+    const accessToken = auth.accessToken;
     let active = true;
 
     async function loadRooms() {
@@ -181,7 +182,7 @@ export default function App({
         const response = await fetch(`${SUPABASE_URL}/functions/v1/rooms`, {
           method: "GET",
           headers: {
-            Authorization: `Bearer ${auth.accessToken}`,
+            Authorization: `Bearer ${accessToken}`,
           },
         });
         const payload = await readResponse<{ rooms: Room[] }>(response);
