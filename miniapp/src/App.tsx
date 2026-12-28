@@ -391,7 +391,10 @@ export default function App({
                               className="text-left font-semibold text-ink-muted"
                               title="У участника нет публичного username в Telegram"
                             >
-                              {participant.display_name}
+                              <span>{participant.display_name}</span>
+                              <span className="mt-1 block text-xs font-normal text-ink-muted">
+                                Нет публичного username в Telegram
+                              </span>
                             </span>
                           )}
                           <span className="text-xs text-ink-muted">
