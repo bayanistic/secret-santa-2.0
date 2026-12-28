@@ -152,7 +152,7 @@ Deno.serve(async (request: Request): Promise<Response> => {
 
         const { data: participants, error: participantsError } = await supabase
           .from("room_members")
-          .select("id, display_name, role, status, joined_at")
+          .select("id, user_id, display_name, role, status, joined_at")
           .eq("room_id", roomId)
           .eq("status", "active")
           .order("joined_at", { ascending: true });
@@ -162,7 +162,31 @@ Deno.serve(async (request: Request): Promise<Response> => {
           throw new AppError(500, "PARTICIPANTS_READ_FAILED", "Не удалось загрузить участников игры.");
         }
 
-        return jsonResponse({ participants: participants ?? [] }, 200, {}, request);
+        const participantUserIds = [...new Set((participants ?? []).map((item) => item.user_id))];
+        const usernamesByUserId = new Map<string, string | null>();
+
+        if (participantUserIds.length > 0) {
+          const { data: users, error: usersError } = await supabase
+            .from("users")
+            .select("id, username")
+            .in("id", participantUserIds);
+
+          if (usersError) {
+            console.error("rooms: participant usernames query failed", { code: usersError.code });
+            throw new AppError(500, "PARTICIPANTS_READ_FAILED", "Не удалось загрузить участников игры.");
+          }
+
+          for (const user of users ?? []) {
+            usernamesByUserId.set(user.id, user.username);
+          }
+        }
+
+        const publicParticipants = (participants ?? []).map(({ user_id, ...participant }) => ({
+          ...participant,
+          username: usernamesByUserId.get(user_id) ?? null,
+        }));
+
+        return jsonResponse({ participants: publicParticipants }, 200, {}, request);
       }
 
       const { data, error } = await supabase
